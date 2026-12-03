@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ESP32-C3 BLE System Console</title>
+  <style>
+    * { box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: #0d1117;
+      color: #e6edf3;
+    }
+    .panel {
+      max-width: 720px;
+      margin: 0 auto;
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .badge {
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: #3d1e24;
+      color: #ff7b72;
+      border: 1px solid #8e323a;
+    }
+    .badge.ok {
+      background: #132d22;
+      color: #3fb950;
+      border-color: #238636;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    button {
+      padding: 9px 14px;
+      border-radius: 7px;
+      border: 1px solid #30363d;
+      background: #21262d;
+      color: #e6edf3;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button:hover:not(:disabled) { background: #30363d; }
+    button.primary { background: #1f6feb; border-color: #388bfd; color: #fff; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .custom-cmd {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    input {
+      flex: 1;
+      padding: 9px 12px;
+      border-radius: 7px;
+      border: 1px solid #30363d;
+      background: #0d1117;
+      color: #e6edf3;
+      font-size: 13px;
+    }
+    .console-box {
+      background: #010409;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      padding: 12px;
+      height: 240px;
+      overflow-y: auto;
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+    .log-time { color: #8b949e; }
+    .log-tx { color: #79c0ff; }
+    .log-rx { color: #7ee787; }
+    .log-err { color: #ff7b72; }
+  </style>
+</head>
+<body>
+  <div class="panel">
+    <div class="top">
+      <div>
+        <strong>ESP32-C3 BLE Console</strong><br />
+        <small style="color:#8b949e;">Target: RobotMini-C3-BLE (Tanpa Server)</small>
+      </div>
+      <span id="statusBadge" class="badge">DISCONNECTED</span>
+    </div>
+
+    <div class="row">
+      <button id="btnConnect" class="primary">Connect BLE</button>
+      <button id="btnDisconnect" disabled>Disconnect</button>
+    </div>
+
+    <div class="row">
+      <button class="cmdBtn" data-cmd="eyes" disabled>Mode: eyes</button>
+      <button class="cmdBtn" data-cmd="rings" disabled>Mode: rings</button>
+      <button class="cmdBtn" data-cmd="radar" disabled>Mode: radar</button>
+      <button id="btnClear">Clear Log</button>
+    </div>
+
+    <div class="custom-cmd">
+      <input id="txtCustom" type="text" placeholder="Ketik perintah manual (misal: eyes, rings, radar)..." disabled />
+      <button id="btnSendCustom" disabled>Send</button>
+    </div>
+
+    <div id="consoleLog" class="console-box"></div>
+  </div>
+
+  <script>
+    const DEVICE_NAME = "RobotMini-C3-BLE";
+    const SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+    const CHAR_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+
+    let bleDevice = null;
+    let targetChar = null;
+
+    const statusBadge = document.getElementById("statusBadge");
+    const btnConnect = document.getElementById("btnConnect");
+    const btnDisconnect = document.getElementById("btnDisconnect");
+    const cmdButtons = document.querySelectorAll(".cmdBtn");
+    const txtCustom = document.getElementById("txtCustom");
+    const btnSendCustom = document.getElementById("btnSendCustom");
+    const btnClear = document.getElementById("btnClear");
+    const consoleLog = document.getElementById("consoleLog");
+
+    function logLine(msg, type = "") {
+      const now = new Date().toLocaleTimeString();
+      const div = document.createElement("div");
+      const cls = type === "tx" ? "log-tx" : type === "rx" ? "log-rx" : type === "err" ? "log-err" : "";
+      div.innerHTML = `<span class="log-time">[${now}]</span> <span class="${cls}">${msg}</span>`;
+      consoleLog.appendChild(div);
+      consoleLog.scrollTop = consoleLog.scrollHeight;
+    }
+
+    function setConnectedUI(connected) {
+      statusBadge.textContent = connected ? "CONNECTED" : "DISCONNECTED";
+      statusBadge.classList.toggle("ok", connected);
+      btnConnect.disabled = connected;
+      btnDisconnect.disabled = !connected;
+      cmdButtons.forEach((b) => (b.disabled = !connected));
+      txtCustom.disabled = !connected;
+      btnSendCustom.disabled = !connected;
+    }
+
+    function onDisconnected() {
+      targetChar = null;
+      setConnectedUI(false);
+      logLine("BLE terputus dari perangkat.", "err");
+    }
+
+    function onNotifyReceived(event) {
+      const text = new TextDecoder().decode(event.target.value);
+      logLine(`RX <- ${text}`, "rx");
+    }
+
+    async function connectBLE() {
+      if (!navigator.bluetooth) {
+        logLine("Browser ini tidak mendukung Web Bluetooth. Gunakan Chrome/Edge di PC atau Android.", "err");
+        return;
+      }
+
+      try {
+        logLine(`Memindai perangkat "${DEVICE_NAME}"...`);
+        bleDevice = await navigator.bluetooth.requestDevice({
+          filters: [{ name: DEVICE_NAME }],
+          optionalServices: [SERVICE_UUID]
+        });
+
+        bleDevice.addEventListener("gattserverdisconnected", onDisconnected);
+
+        logLine("Menghubungkan ke GATT Server...");
+        const server = await bleDevice.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        targetChar = await service.getCharacteristic(CHAR_UUID);
+
+        if (targetChar.properties.notify) {
+          await targetChar.startNotifications();
+          targetChar.addEventListener("characteristicvaluechanged", onNotifyReceived);
+        }
+
+        setConnectedUI(true);
+        logLine(`Terhubung ke ${bleDevice.name || DEVICE_NAME}.`, "rx");
+      } catch (err) {
+        logLine(`Gagal konek: ${err.message}`, "err");
+        setConnectedUI(false);
+      }
+    }
+
+    async function disconnectBLE() {
+      if (bleDevice && bleDevice.gatt.connected) {
+        bleDevice.gatt.disconnect();
+      }
+      onDisconnected();
+    }
+
+    async function sendCommand(cmd) {
+      const clean = (cmd || "").trim();
+      if (!clean) return;
+      if (!targetChar) {
+        logLine("Belum terhubung ke characteristic BLE.", "err");
+        return;
+      }
+      try {
+        const encoded = new TextEncoder().encode(clean);
+        await targetChar.writeValue(encoded);
+        logLine(`TX -> ${clean}`, "tx");
+      } catch (err) {
+        logLine(`Gagal kirim "${clean}": ${err.message}`, "err");
+      }
+    }
+
+    btnConnect.addEventListener("click", connectBLE);
+    btnDisconnect.addEventListener("click", disconnectBLE);
+    cmdButtons.forEach((btn) => {
+      btn.addEventListener("click", () => sendCommand(btn.dataset.cmd));
+    });
+    btnSendCustom.addEventListener("click", () => {
+      sendCommand(txtCustom.value);
+      txtCustom.value = "";
+      txtCustom.focus();
+    });
+    txtCustom.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        btnSendCustom.click();
+      }
+    });
+    btnClear.addEventListener("click", () => {
+      consoleLog.innerHTML = "";
+    });
+
+    logLine("Console siap. Klik 'Connect BLE' untuk menyambung ke ESP32-C3.");
+  </script>
+</body>
+</html>
