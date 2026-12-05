@@ -54,10 +54,61 @@
       color: #e6edf3;
       cursor: pointer;
       font-size: 13px;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
     }
     button:hover:not(:disabled) { background: #30363d; }
+    button:active:not(:disabled), button.active-press {
+      background: #1f6feb !important;
+      border-color: #58a6ff !important;
+      transform: scale(0.97);
+    }
     button.primary { background: #1f6feb; border-color: #388bfd; color: #fff; }
+    button.danger { background: #8e323a; border-color: #ff7b72; color: #fff; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    /* Bagian Push Button / D-Pad */
+    .control-section {
+      background: #0d1117;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      padding: 14px;
+      margin-bottom: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-around;
+      align-items: center;
+      gap: 20px;
+    }
+    .dpad {
+      display: grid;
+      grid-template-columns: repeat(3, 64px);
+      grid-template-rows: repeat(3, 54px);
+      gap: 6px;
+    }
+    .dpad button {
+      font-size: 15px;
+      font-weight: bold;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+    }
+    .action-pad {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 160px;
+    }
+    .section-label {
+      font-size: 11px;
+      color: #8b949e;
+      margin-bottom: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
     .custom-cmd {
       display: flex;
       gap: 8px;
@@ -77,7 +128,7 @@
       border: 1px solid #30363d;
       border-radius: 8px;
       padding: 12px;
-      height: 240px;
+      height: 200px;
       overflow-y: auto;
       font-size: 12.5px;
       line-height: 1.5;
@@ -103,6 +154,8 @@
       <button id="btnDisconnect" disabled>Disconnect</button>
     </div>
 
+    <!-- MODE TAMPILAN -->
+    <div class="section-label">Mode Ekspresi / Tampilan</div>
     <div class="row">
       <button class="cmdBtn" data-cmd="eyes" disabled>Mode: eyes</button>
       <button class="cmdBtn" data-cmd="rings" disabled>Mode: rings</button>
@@ -110,8 +163,35 @@
       <button id="btnClear">Clear Log</button>
     </div>
 
+    <!-- PUSH BUTTON CONTROL -->
+    <div class="section-label">Push Button Control (Tahan untuk jalan, lepas untuk stop)</div>
+    <div class="control-section">
+      <!-- D-Pad Navigasi -->
+      <div class="dpad">
+        <div></div>
+        <button class="holdBtn" data-press="forward" data-release="stop" data-key="ArrowUp" disabled>▲<br><small style="font-size:10px">W</small></button>
+        <div></div>
+
+        <button class="holdBtn" data-press="left" data-release="stop" data-key="ArrowLeft" disabled>◀<br><small style="font-size:10px">A</small></button>
+        <button class="cmdBtn danger" data-cmd="stop" disabled>STOP</button>
+        <button class="holdBtn" data-press="right" data-release="stop" data-key="ArrowRight" disabled>▶<br><small style="font-size:10px">D</small></button>
+
+        <div></div>
+        <button class="holdBtn" data-press="backward" data-release="stop" data-key="ArrowDown" disabled>▼<br><small style="font-size:10px">S</small></button>
+        <div></div>
+      </div>
+
+      <!-- Tombol Aksi Tambahan -->
+      <div class="action-pad">
+        <button class="cmdBtn" data-cmd="action1" disabled>⚡ Aksi 1 (action1)</button>
+        <button class="cmdBtn" data-cmd="action2" disabled>🔊 Klakson / Beep</button>
+        <button class="holdBtn" data-press="turbo_on" data-release="turbo_off" disabled>🚀 Tahan: Turbo</button>
+      </div>
+    </div>
+
+    <!-- CUSTOM COMMAND -->
     <div class="custom-cmd">
-      <input id="txtCustom" type="text" placeholder="Ketik perintah manual (misal: eyes, rings, radar)..." disabled />
+      <input id="txtCustom" type="text" placeholder="Ketik perintah manual (misal: eyes, forward, stop)..." disabled />
       <button id="btnSendCustom" disabled>Send</button>
     </div>
 
@@ -130,6 +210,7 @@
     const btnConnect = document.getElementById("btnConnect");
     const btnDisconnect = document.getElementById("btnDisconnect");
     const cmdButtons = document.querySelectorAll(".cmdBtn");
+    const holdButtons = document.querySelectorAll(".holdBtn");
     const txtCustom = document.getElementById("txtCustom");
     const btnSendCustom = document.getElementById("btnSendCustom");
     const btnClear = document.getElementById("btnClear");
@@ -150,6 +231,7 @@
       btnConnect.disabled = connected;
       btnDisconnect.disabled = !connected;
       cmdButtons.forEach((b) => (b.disabled = !connected));
+      holdButtons.forEach((b) => (b.disabled = !connected));
       txtCustom.disabled = !connected;
       btnSendCustom.disabled = !connected;
     }
@@ -223,9 +305,68 @@
 
     btnConnect.addEventListener("click", connectBLE);
     btnDisconnect.addEventListener("click", disconnectBLE);
+
+    // 1. Tombol Klik Sekali (Click)
     cmdButtons.forEach((btn) => {
       btn.addEventListener("click", () => sendCommand(btn.dataset.cmd));
     });
+
+    // 2. Push Button (Hold-to-Send & Release-to-Stop)
+    holdButtons.forEach((btn) => {
+      let isPressed = false;
+
+      const handlePress = (e) => {
+        if (btn.disabled || isPressed) return;
+        e.preventDefault();
+        isPressed = true;
+        btn.classList.add("active-press");
+        sendCommand(btn.dataset.press);
+      };
+
+      const handleRelease = (e) => {
+        if (!isPressed) return;
+        e.preventDefault();
+        isPressed = false;
+        btn.classList.remove("active-press");
+        if (btn.dataset.release) {
+          sendCommand(btn.dataset.release);
+        }
+      };
+
+      // Support Mouse & Layar Sentuh (Pointer Events)
+      btn.addEventListener("pointerdown", handlePress);
+      btn.addEventListener("pointerup", handleRelease);
+      btn.addEventListener("pointerleave", handleRelease);
+      btn.addEventListener("pointercancel", handleRelease);
+    });
+
+    // 3. Kontrol via Keyboard (WASD / Panah)
+    const keyMap = {
+      "w": "forward", "arrowup": "forward",
+      "s": "backward", "arrowdown": "backward",
+      "a": "left", "arrowleft": "left",
+      "d": "right", "arrowright": "right"
+    };
+    const activeKeys = new Set();
+
+    window.addEventListener("keydown", (e) => {
+      if (document.activeElement === txtCustom || !targetChar) return;
+      const key = e.key.toLowerCase();
+      if (keyMap[key] && !activeKeys.has(key)) {
+        activeKeys.add(key);
+        sendCommand(keyMap[key]);
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      if (document.activeElement === txtCustom || !targetChar) return;
+      const key = e.key.toLowerCase();
+      if (keyMap[key]) {
+        activeKeys.delete(key);
+        sendCommand("stop");
+      }
+    });
+
     btnSendCustom.addEventListener("click", () => {
       sendCommand(txtCustom.value);
       txtCustom.value = "";
